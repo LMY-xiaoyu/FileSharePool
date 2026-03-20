@@ -6,21 +6,25 @@ import { generateFileMetadata } from './chunking'
 import { FileMetadata } from './types'
 import { useEtaPredictor } from './eta/useEtaPredictor'
 
-const SIGNALING_SERVER = process.env.NEXT_PUBLIC_SIGNALING_SERVER || 'ws://localhost:3001'
+const SIGNALING_SERVER = process.env.NEXT_PUBLIC_SIGNALING_SERVER || 'http://localhost:3001'
 
 export interface P2PConnection {
   peerId: string
   connection: RTCPeerConnection
   dataChannel: RTCDataChannel | null
-  isHost: boolean
   pendingIceCandidates: RTCIceCandidate[]
+  eventListeners?: {
+    open: () => void
+    message: (event: MessageEvent) => void
+    error: (error: Event) => void
+    close: () => void
+  }
 }
 
 export function useP2PManager(roomId: string) {
   const [socket, setSocket] = useState<Socket | null>(null)
   const [isConnected, setIsConnected] = useState(false)
   const [peers, setPeers] = useState<string[]>([])
-  const [isHost, setIsHost] = useState(false)
   const [connections, setConnections] = useState<Map<string, P2PConnection>>(new Map())
   const [connectionStates, setConnectionStates] = useState<Map<string, string>>(new Map())
   const [currentFile, setCurrentFile] = useState<File | null>(null)
@@ -28,6 +32,9 @@ export function useP2PManager(roomId: string) {
   const [pendingMetadata, setPendingMetadata] = useState<FileMetadata | null>(null)
   const [transferProgress, setTransferProgress] = useState<Map<string, any>>(new Map())
   const [error, setError] = useState<string | null>(null)
+  const [filePool, setFilePool] = useState<Map<string, any>>(new Map()) // fileId -> FilePoolItem
+  const [user, setUser] = useState<{ id: string; nickname: string; isHost: boolean } | null>(null)
+  const [peerNicknames, setPeerNicknames] = useState<Map<string, string>>(new Map())
 
   const receivedChunks = useRef<Map<number, ArrayBuffer>>(new Map())
   
@@ -92,32 +99,15 @@ export function useP2PManager(roomId: string) {
   // Refs for accessing current state in event handlers
   const socketRef = useRef<Socket | null>(null)
   const connectionsRef = useRef<Map<string, P2PConnection>>(new Map())
-  const isHostRef = useRef(false)
   const fileMetadataRef = useRef<FileMetadata | null>(null)
   const currentFileRef = useRef<File | null>(null)
+  const filePoolRef = useRef<Map<string, any>>(new Map())
 
   const rtcConfig = {
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
   }
 
-  // Check host status immediately on mount and set it before socket connection
-  useEffect(() => {
-    const hostRoomKey = `p2p-host-${roomId}`
-    const hostMetadataKey = `p2p-host-metadata-${roomId}`
-    const storedHostStatus = localStorage.getItem(hostRoomKey) === 'true'
-    const storedHostMetadata = localStorage.getItem(hostMetadataKey)
-    
-    if (storedHostStatus && storedHostMetadata) {
-      console.log(`🚀 IMMEDIATE host status restoration from localStorage for room ${roomId}`)
-      console.log(`🔍 Stored metadata: ${storedHostMetadata}`)
-      setIsHost(true)
-      isHostRef.current = true // Immediately set ref as well
-    } else {
-      console.log(`🔍 No stored host status found for room ${roomId}`)
-      setIsHost(false)
-      isHostRef.current = false
-    }
-  }, [roomId])
+
 
   // Initialize socket connection
   useEffect(() => {
@@ -130,116 +120,114 @@ export function useP2PManager(roomId: string) {
       setIsConnected(true)
       setError(null)
       
-      // Check if we were previously the host of this room
-      const hostRoomKey = `p2p-host-${roomId}`
-      const wasHost = localStorage.getItem(hostRoomKey) === 'true'
-      
-      console.log(`🔍 Checking host status for room ${roomId}: was host = ${wasHost}`)
-      
-      // Debug storage state before joining 
-      console.log(`🔍 HOST STORAGE DEBUG for room ${roomId}:`)
-      console.log(`  🏠 Current host room:`, localStorage.getItem('p2p-current-host-room'))
-      console.log(`  🏅 Host status:`, localStorage.getItem(hostRoomKey))
-      console.log(`  🏮 Host metadata:`, localStorage.getItem(`p2p-host-metadata-${roomId}`))
-      console.log(`  ✅ Was host:`, wasHost)
-      
-      // Join room (with host preference if we were host before)
-      socketInstance.emit('join', roomId, { preferHost: wasHost })
-      console.log(`🚪 Joining room ${roomId} with preferHost: ${wasHost}`)
+      // Join room
+      socketInstance.emit('join', roomId)
+      console.log(`🚪 Joining room ${roomId}`)
     })
 
-    socketInstance.on('joined', (data: { peers: any[], isHost: boolean }) => {
+    socketInstance.on('joined', (data: any) => {
       console.log('🏠 Joined room:', data)
       console.log('📊 My socket ID:', socketInstance.id)
       console.log('📊 All peers in room:', data.peers)
-      
-      // Check localStorage first for host status override
-      const hostRoomKey = `p2p-host-${roomId}`
-      const storedHostStatus = localStorage.getItem(hostRoomKey) === 'true'
-      const storedHostMetadata = localStorage.getItem(`p2p-host-metadata-${roomId}`)
-      
-      // Use localStorage host status if we have unique metadata, otherwise use server response
-      let finalIsHost = data.isHost
-      
-      if (storedHostStatus && storedHostMetadata) {
-        console.log(`🔄 OVERRIDING server host status with localStorage: ${storedHostStatus}`)
-        console.log(`🔍 Existing host metadata: ${storedHostMetadata}`)
-        finalIsHost = true
-        
-        // Update host metadata with current session info (socket ID + timestamp)
-        const hostMetadata = `${socketInstance.id}-${Date.now()}`
-        localStorage.setItem(`p2p-host-metadata-${roomId}`, hostMetadata)
-        console.log(`💾 Updated host metadata for current session: ${hostMetadata}`)
-        
-        // Inform server about host status override
-        console.log(`📤 Informing server of host status override for room ${roomId}`)
-      } else if (data.isHost) {
-        // We're newly assigned as host by server, store metadata
-        const hostMetadata = `${socketInstance.id}-${Date.now()}`
-        localStorage.setItem(`p2p-host-metadata-${roomId}`, hostMetadata)
-        console.log(`💾 New host assignment - stored metadata: ${hostMetadata}`)
-      } else {
-        console.log(`👤 Assigned as peer by server for room ${roomId}`)
-      }
-      
-      setIsHost(finalIsHost)
-      isHostRef.current = finalIsHost // Ensure ref is immediately updated
-      
-      // Store host status in localStorage for persistence
-      localStorage.setItem(hostRoomKey, finalIsHost.toString())
-      console.log(`💾 Stored host status: ${finalIsHost} for room ${roomId}`)
-      
-      // If we're the host, also store the current room ID
-      if (finalIsHost) {
-        localStorage.setItem('p2p-current-host-room', roomId)
-        console.log(`💾 Stored current host room: ${roomId}`)
-      }
+      console.log('👤 User info:', data.user)
       
       // Filter out ourselves from the peer list
-      const otherPeers = data.peers.filter(p => p.id !== socketInstance.id)
-      setPeers(otherPeers.map(p => p.id))
+      const otherPeers = data.peers.filter((p: { id: string; nickname: string }) => p.id !== socketInstance.id)
+      setPeers(otherPeers.map((p: { id: string; nickname: string }) => p.id))
       
-      console.log(`🎭 I am ${data.isHost ? 'HOST' : 'PEER'}, other peers:`, otherPeers.map(p => p.id))
+      console.log(`👤 Joined room, other peers:`, otherPeers.map((p: { id: string; nickname: string }) => p.id))
       
-      // Handle existing peers when joining
+      // Set user info
+      if (data.user) {
+        setUser({
+          id: data.user.id,
+          nickname: data.user.nickname,
+          isHost: data.user.isHost
+        })
+        console.log('✅ User info set:', data.user)
+      }
+
+      // Set peer nicknames
+      if (data.peers) {
+        const nicknames = new Map<string, string>()
+        data.peers.forEach((peer: any) => {
+          nicknames.set(peer.id, peer.nickname)
+        })
+        setPeerNicknames(nicknames)
+        console.log('✅ Peer nicknames set:', nicknames)
+      }
+      
+      // Get file pool from server
+      console.log('📤 Requesting file pool from server')
+      socketInstance.emit('file-pool-get')
+      
+      // Handle existing peers when joining - all peers can initiate connections
       if (otherPeers.length > 0) {
-        if (data.isHost) {
-          // I'm host joining existing room with peers - initiate connections
-          console.log('🚀 I am host joining existing room, initiating connections...')
-          otherPeers.forEach(peer => {
-            if (!peer.isHost) {
-              console.log(`⏰ Scheduling connection to peer ${peer.id} in 1 second`)
-              setTimeout(() => {
-                console.log(`🚀 Now creating connection to peer ${peer.id}`)
-                createConnection(peer.id, true)
-              }, 1000)
-            }
-          })
-        } else {
-          // I'm peer joining room with host - wait for host to initiate, but also be ready
-          console.log('🎯 I am peer joining room with host, preparing for connection...')
-          otherPeers.forEach(peer => {
-            if (peer.isHost) {
-              console.log(`⏰ Ready to receive connection from host ${peer.id}`)
-            }
-          })
-        }
+        console.log('🚀 Joining existing room, initiating connections...')
+        otherPeers.forEach((peer: { id: string; nickname: string }) => {
+          console.log(`⏰ Scheduling connection to peer ${peer.id} in 1 second`)
+          setTimeout(() => {
+            console.log(`🚀 Now creating connection to peer ${peer.id}`)
+            createConnection(peer.id, true)
+          }, 1000)
+        })
       }
     })
 
-    socketInstance.on('peer-joined', (peer: { id: string, isHost: boolean }) => {
+    socketInstance.on('nickname-updated', (data: any) => {
+      console.log('📥 Received nickname update:', data)
+      if (data.success) {
+        setUser(prev => {
+          if (prev) {
+            return { ...prev, nickname: data.nickname }
+          }
+          // 如果user为null，创建一个基本的用户对象
+          return {
+            id: socketInstance.id,
+            nickname: data.nickname,
+            isHost: false
+          }
+        })
+        console.log('✅ User nickname updated:', data.nickname)
+      } else if (!data.success) {
+        console.error('❌ Failed to update nickname:', data.message)
+      }
+    })
+
+    socketInstance.on('peer-nickname-changed', (data: any) => {
+      console.log('📥 Received peer nickname change:', data)
+      setPeerNicknames(prev => {
+        const newNicknames = new Map(prev)
+        newNicknames.set(data.peerId, data.nickname)
+        return newNicknames
+      })
+      console.log('✅ Peer nickname updated:', data.peerId, data.nickname)
+    })
+
+    socketInstance.on('peer-joined', (peer: { id: string; nickname: string }) => {
       console.log('👤 PEER-JOINED EVENT:', peer)
-      console.log('👤 My current state:', { amIHost: isHostRef.current, socketId: socketInstance.id })
+      console.log('👤 My current state:', { socketId: socketInstance.id })
       setPeers(prev => [...prev, peer.id])
       
-      // If we're host and a peer joined, initiate connection
-      if (isHostRef.current && !peer.isHost) {
-        console.log('🎯 I am HOST, initiating connection to new PEER:', peer.id)
-        console.log('🔍 Host verification:', { 
-          isHostRef: isHostRef.current, 
-          peerIsHost: peer.isHost,
-          socketId: socketRef.current?.id 
-        })
+      // Add peer nickname
+      setPeerNicknames(prev => {
+        const newNicknames = new Map(prev)
+        newNicknames.set(peer.id, peer.nickname || `用户${peer.id.slice(0, 8)}`)
+        return newNicknames
+      })
+      console.log('✅ Added peer nickname:', peer.id, peer.nickname)
+      
+      // Determine if current peer should be initiator based on socket ID
+      // Only the peer with smaller socket ID initiates connection to avoid conflicts
+      const isInitiator = socketInstance.id && peer.id ? socketInstance.id < peer.id : false
+      console.log('🎯 New peer joined, determining initiator status:', {
+        mySocketId: socketInstance.id,
+        peerSocketId: peer.id,
+        isInitiator
+      })
+      
+      if (isInitiator) {
+        console.log('🎯 I will initiate connection to new peer:', peer.id)
         setTimeout(() => {
           console.log('🚀 Now creating connection to new peer:', peer.id)
           console.log('🔍 Socket state:', { 
@@ -249,12 +237,8 @@ export function useP2PManager(roomId: string) {
           })
           createConnection(peer.id, true)
         }, 500) // Small delay for stability
-      }
-      // If we're peer and host joined, wait for host to initiate
-      else if (!isHostRef.current && peer.isHost) {
-        console.log('🎯 I am PEER, HOST joined, waiting for connection from host')
       } else {
-        console.log('🎯 Peer joined but not taking action:', { myHost: isHostRef.current, peerHost: peer.isHost })
+        console.log('🎯 I will wait for connection from new peer:', peer.id)
       }
     })
 
@@ -265,6 +249,14 @@ export function useP2PManager(roomId: string) {
       // Clean up connection
       const conn = connections.get(peerId)
       if (conn) {
+        // Clean up event listeners if they exist
+        if (conn.eventListeners && conn.dataChannel) {
+          conn.dataChannel.removeEventListener('open', conn.eventListeners.open)
+          conn.dataChannel.removeEventListener('message', conn.eventListeners.message)
+          conn.dataChannel.removeEventListener('error', conn.eventListeners.error)
+          conn.dataChannel.removeEventListener('close', conn.eventListeners.close)
+        }
+        
         conn.connection.close()
         setConnections(prev => {
           const newConnections = new Map(prev)
@@ -277,11 +269,91 @@ export function useP2PManager(roomId: string) {
           return newStates
         })
       }
+      
+      // Remove files owned by the peer that left
+      setFilePool(prev => {
+        const newPool = new Map()
+        prev.forEach((item, fileId) => {
+          if (item.metadata.ownerId !== peerId) {
+            newPool.set(fileId, item)
+          } else {
+            console.log(`📤 Removing file ${item.metadata.name} from pool - owner left`)
+          }
+        })
+        return newPool
+      })
     })
 
     socketInstance.on('signal', ({ from, signal }: { from: string, signal: any }) => {
       console.log('Received signal from', from, signal.type)
       handleSignalingMessage(from, signal)
+    })
+
+    socketInstance.on('file-pool-add', (fileData: any) => {
+      console.log('📥 Received file pool add from server:', fileData.metadata.name)
+      console.log('📥 File data:', JSON.stringify(fileData, null, 2))
+      
+      // Add file to local file pool
+      setFilePool(prev => {
+        const newPool = new Map(prev)
+        newPool.set(fileData.fileId, {
+          metadata: fileData.metadata,
+          status: fileData.status,
+          downloadStatus: fileData.downloadStatus,
+          downloadedBy: new Set(fileData.downloadedBy || []),
+          lastUpdated: fileData.lastUpdated
+        })
+        return newPool
+      })
+      
+      console.log('✅ File added to local pool from server:', fileData.fileId)
+    })
+
+    socketInstance.on('file-pool-remove', (data: { fileId: string }) => {
+      console.log('📥 Received file pool remove from server:', data.fileId)
+      
+      // Remove file from local file pool
+      setFilePool(prev => {
+        const newPool = new Map(prev)
+        newPool.delete(data.fileId)
+        return newPool
+      })
+      
+      console.log('✅ File removed from local pool from server:', data.fileId)
+    })
+
+    socketInstance.on('file-pool-sync', (filePoolData: any[]) => {
+      console.log('📥 Received file pool sync from server:', filePoolData.length, 'files')
+      
+      // Sync file pool from server
+      const newPool = new Map()
+      filePoolData.forEach(item => {
+        newPool.set(item.fileId, {
+          metadata: item.metadata,
+          status: item.status,
+          downloadStatus: item.downloadStatus,
+          downloadedBy: new Set(item.downloadedBy || []),
+          lastUpdated: item.lastUpdated
+        })
+      })
+      
+      setFilePool(newPool)
+      console.log('✅ File pool synced from server:', newPool.size, 'files')
+    })
+
+    socketInstance.on('file-pool-peer-left', (data: { peerId: string, removedFiles: string[] }) => {
+      console.log('📥 Received file pool peer left from server:', data.peerId, 'removed files:', data.removedFiles.length)
+      
+      // Remove files from local file pool
+      setFilePool(prev => {
+        const newPool = new Map(prev)
+        data.removedFiles.forEach(fileId => {
+          newPool.delete(fileId)
+        })
+        return newPool
+      })
+      
+      console.log('✅ Files removed from local pool due to peer left:', data.removedFiles.length, 'files')
     })
 
     socketInstance.on('disconnect', () => {
@@ -305,9 +377,7 @@ export function useP2PManager(roomId: string) {
     connectionsRef.current = connections
   }, [connections])
   
-  useEffect(() => {
-    isHostRef.current = isHost
-  }, [isHost])
+
   
   useEffect(() => {
     fileMetadataRef.current = fileMetadata
@@ -370,16 +440,18 @@ export function useP2PManager(roomId: string) {
       let dataChannel: RTCDataChannel | null = null
 
       if (isInitiator) {
-        // Create data channel (host initiates)
-        console.log(`Creating data channel to ${peerId}`)
+        // Create data channel
+        console.log(`📡 Creating data channel to ${peerId}`)
         dataChannel = pc.createDataChannel('file', { ordered: true })
+        console.log(`📡 Data channel created:`, dataChannel)
         setupDataChannel(dataChannel, peerId)
       } else {
-        // Wait for data channel (peer waits)
-        console.log(`Waiting for data channel from ${peerId}`)
+        // Wait for data channel
+        console.log(`📡 Waiting for data channel from ${peerId}`)
         pc.ondatachannel = (event) => {
-          console.log(`Received data channel from ${peerId}`)
+          console.log(`📡 Received data channel event from ${peerId}:`, event)
           dataChannel = event.channel
+          console.log(`📡 Data channel received:`, dataChannel)
           setupDataChannel(dataChannel, peerId)
         }
       }
@@ -388,7 +460,6 @@ export function useP2PManager(roomId: string) {
         peerId,
         connection: pc,
         dataChannel,
-        isHost: isInitiator,
         pendingIceCandidates: []
       }
 
@@ -424,11 +495,19 @@ export function useP2PManager(roomId: string) {
   }, [])
 
   const setupDataChannel = (channel: RTCDataChannel, peerId: string) => {
-    console.log(`Setting up data channel with ${peerId}`)
+    console.log(`🔗 Setting up data channel with ${peerId}`)
+    console.log(`🔗 Data channel details:`, {
+      id: channel.id,
+      label: channel.label,
+      readyState: channel.readyState,
+      ordered: channel.ordered
+    })
     
-    channel.onopen = () => {
+    // Add event listeners directly to the channel object
+    // This ensures they are properly bound even if the channel is passed around
+    const handleOpen = () => {
       console.log(`✅ Data channel opened with ${peerId}`)
-      console.log(`🔍 Current state - isHost: ${isHostRef.current}, hasFile: ${!!fileMetadataRef.current}`)
+      console.log(`🔍 Current state - hasFile: ${!!fileMetadataRef.current}`)
       
       // Update connection object
       setConnections(prev => {
@@ -441,30 +520,57 @@ export function useP2PManager(roomId: string) {
         return newConnections
       })
       
-      // If we have a file to share and this is a new peer, send metadata
-      if (fileMetadataRef.current && isHostRef.current) {
-        console.log(`📤 Auto-sending file metadata to newly connected peer ${peerId}`)
-        sendFileMetadata(channel)
-      }
+      // Send file pool sync to newly connected peer
+      console.log(`📤 Sending file pool sync to newly connected peer ${peerId}`)
+      syncFilePool(channel)
     }
 
-    channel.onmessage = (event) => {
+    const handleMessage = (event: MessageEvent) => {
+      console.log(`📥 Received data channel message from ${peerId}`)
       try {
+        console.log(`📥 Message data length: ${event.data.length} bytes`)
+        console.log(`📥 First 500 bytes:`, event.data.substring(0, 500))
         const message = JSON.parse(event.data)
-        console.log(`Message from ${peerId}:`, message.type)
+        console.log(`📥 Message parsed successfully:`, message.type)
         handleDataChannelMessage(message, peerId, channel)
       } catch (error) {
-        console.error('Error parsing message:', error)
+        console.error('❌ Error parsing message:', error)
+        console.error('❌ Raw message data:', event.data)
       }
     }
 
-    channel.onerror = (error) => {
-      console.error(`Data channel error with ${peerId}:`, error)
+    const handleError = (error: Event) => {
+      console.error(`❌ Data channel error with ${peerId}:`, error)
     }
 
-    channel.onclose = () => {
-      console.log(`Data channel closed with ${peerId}`)
+    const handleClose = () => {
+      console.log(`🔗 Data channel closed with ${peerId}`)
     }
+
+    // Add event listeners
+    channel.addEventListener('open', handleOpen)
+    channel.addEventListener('message', handleMessage)
+    channel.addEventListener('error', handleError)
+    channel.addEventListener('close', handleClose)
+
+    // Store event listeners for cleanup
+    const eventListeners = {
+      open: handleOpen,
+      message: handleMessage,
+      error: handleError,
+      close: handleClose
+    }
+
+    // Store event listeners in connection object for cleanup
+    setConnections(prev => {
+      const newConnections = new Map(prev)
+      const conn = newConnections.get(peerId)
+      if (conn) {
+        conn.eventListeners = eventListeners
+        newConnections.set(peerId, conn)
+      }
+      return newConnections
+    })
   }
 
   const handleSignalingMessage = useCallback(async (from: string, signal: any) => {
@@ -562,7 +668,7 @@ export function useP2PManager(roomId: string) {
   }
 
   const handleDataChannelMessage = (message: any, peerId: string, channel: RTCDataChannel) => {
-    console.log(`Data channel message from ${peerId}:`, message.type)
+    console.log(`📥 Data channel message from ${peerId}:`, message.type)
     
     switch (message.type) {
       case 'file-metadata':
@@ -574,17 +680,15 @@ export function useP2PManager(roomId: string) {
         console.log('✅ Peer accepted file')
         console.log('🔍 File transfer check:', {
           hasCurrentFile: !!currentFileRef.current,
-          isHost: isHostRef.current,
           fileName: currentFileRef.current?.name,
           fileSize: currentFileRef.current?.size
         })
-        if (currentFileRef.current && isHostRef.current) {
+        if (currentFileRef.current) {
           console.log('🚀 Starting file transfer...')
           sendFile(currentFileRef.current, peerId, channel)
         } else {
           console.log('❌ Cannot start file transfer:', {
-            currentFile: !!currentFileRef.current,
-            isHost: isHostRef.current
+            currentFile: !!currentFileRef.current
           })
         }
         break
@@ -592,6 +696,29 @@ export function useP2PManager(roomId: string) {
       case 'chunk':
         console.log(`📦 Received chunk ${message.data.index}`)
         handleChunkReceived(message.data, peerId)
+        break
+
+      case 'FILE_POOL_ADD':
+        console.log('📄 Received file pool add:', message.data)
+        addFileToPoolFromMessage(message.data)
+        break
+
+      case 'FILE_POOL_REMOVE':
+        console.log('📄 Received file pool remove:', message.data)
+        removeFileFromPoolFromMessage(message.data.fileId)
+        break
+
+      case 'FILE_POOL_SYNC':
+        console.log('📄 Received file pool sync:', message.data)
+        syncFilePoolFromMessage(message.data)
+        break
+
+      case 'TEST':
+        console.log('📄 Received test message:', message.data)
+        break
+
+      default:
+        console.log('📄 Received unknown message type:', message.type)
         break
     }
   }
@@ -808,6 +935,26 @@ export function useP2PManager(roomId: string) {
     URL.revokeObjectURL(url)
     receivedChunks.current.clear()
     
+    // Update file pool download status
+    if (fileMetadataRef.current.fileId) {
+      setFilePool(prev => {
+        const newPool = new Map(prev)
+        const fileId = fileMetadataRef.current?.fileId
+        if (!fileId) return
+        const item = newPool.get(fileId)
+        if (item) {
+          const fileId = fileMetadataRef.current?.fileId
+          if (!fileId) return
+          newPool.set(fileId, {
+            ...item,
+            downloadStatus: 'completed',
+            downloadedBy: new Set([...item.downloadedBy, socket?.id || ''])
+          })
+        }
+        return newPool
+      })
+    }
+    
     console.log('✅ File download completed!')
   }
 
@@ -912,10 +1059,278 @@ export function useP2PManager(roomId: string) {
     setPendingMetadata(null)
   }
 
+  // File pool functions
+  const syncFilePool = (channel: RTCDataChannel) => {
+    if (channel.readyState !== 'open') {
+      console.log('⏳ Data channel not open for sync')
+      return
+    }
+
+    const filePoolArray = Array.from(filePool.entries()).map(([fileId, item]) => ({
+      fileId,
+      metadata: item.metadata,
+      status: item.status,
+      downloadStatus: item.downloadStatus,
+      downloadedBy: Array.from(item.downloadedBy || []),
+      lastUpdated: item.lastUpdated
+    }))
+
+    const message = {
+      type: 'FILE_POOL_SYNC',
+      data: filePoolArray
+    }
+
+    try {
+      channel.send(JSON.stringify(message))
+      console.log('📤 Sent file pool sync:', filePoolArray.length, 'files')
+    } catch (error) {
+      console.error('❌ Error sending file pool sync:', error)
+    }
+  }
+
+  const addFileToPoolFromMessage = (fileData: any) => {
+    setFilePool(prev => {
+      const newPool = new Map(prev)
+      newPool.set(fileData.fileId, {
+        metadata: fileData.metadata,
+        status: 'available',
+        downloadStatus: 'idle',
+        downloadedBy: new Set(fileData.downloadedBy || []),
+        lastUpdated: Date.now()
+      })
+      return newPool
+    })
+  }
+
+  const removeFileFromPoolFromMessage = (fileId: string) => {
+    setFilePool(prev => {
+      const newPool = new Map(prev)
+      newPool.delete(fileId)
+      return newPool
+    })
+  }
+
+  const syncFilePoolFromMessage = (filePoolData: any[]) => {
+    // Only sync if we're receiving files from another peer
+    // This prevents new users with empty pools from clearing existing files
+    if (filePoolData.length === 0) {
+      console.log('📥 Received empty file pool sync - ignoring')
+      return
+    }
+
+    const newPool = new Map()
+    filePoolData.forEach(item => {
+      newPool.set(item.fileId, {
+        metadata: item.metadata,
+        status: item.status,
+        downloadStatus: item.downloadStatus,
+        downloadedBy: new Set(item.downloadedBy || []),
+        lastUpdated: item.lastUpdated
+      })
+    })
+    
+    // Merge with existing pool instead of replacing
+    // This ensures we don't lose files from other peers
+    setFilePool(prev => {
+      const mergedPool = new Map(prev)
+      newPool.forEach((item, fileId) => {
+        mergedPool.set(fileId, item)
+      })
+      return mergedPool
+    })
+    console.log('📥 Synced file pool:', newPool.size, 'files merged with existing pool')
+  }
+
+  const addFileToPool = async (file: File) => {
+    try {
+      console.log('🚀 Adding file to pool:', file.name)
+      const metadata = await generateFileMetadata(file)
+      metadata.ownerId = socket?.id || ''
+
+      const fileItem = {
+        fileId: metadata.fileId,
+        metadata,
+        status: 'available',
+        downloadStatus: 'idle',
+        downloadedBy: [],
+        lastUpdated: Date.now()
+      }
+
+      // Add to server-side file pool
+      if (socket) {
+        console.log('📤 Sending file pool add to server')
+        console.log('📤 File data:', JSON.stringify(fileItem, null, 2))
+        socket.emit('file-pool-add', fileItem)
+        console.log('✅ File add request sent to server')
+      } else {
+        console.error('❌ Cannot add file - not connected to server')
+        setError('Not connected to server')
+        return
+      }
+
+      // Add to local file pool immediately for UI feedback
+      setFilePool(prev => {
+        const newPool = new Map(prev)
+        newPool.set(metadata.fileId, {
+          metadata,
+          status: 'available',
+          downloadStatus: 'idle',
+          downloadedBy: new Set(),
+          lastUpdated: Date.now()
+        })
+        return newPool
+      })
+
+      console.log('✅ File added to local pool:', metadata.fileId)
+    } catch (error) {
+      console.error('Error adding file to pool:', error)
+      setError('Failed to add file to pool')
+    }
+  }
+
+  const removeFileFromPool = (fileId: string) => {
+    const fileItem = filePool.get(fileId)
+    if (!fileItem) return
+
+    // Check if current user is the owner
+    if (fileItem.metadata.ownerId !== socket?.id) {
+      console.error('❌ Cannot remove file - not the owner')
+      return
+    }
+
+    // Remove from server-side file pool
+    if (socket) {
+      console.log('📤 Sending file pool remove to server')
+      console.log('📤 File ID:', fileId)
+      socket.emit('file-pool-remove', { fileId })
+      console.log('✅ File remove request sent to server')
+    } else {
+      console.error('❌ Cannot remove file - not connected to server')
+      setError('Not connected to server')
+      return
+    }
+
+    // Remove from local file pool immediately for UI feedback
+    setFilePool(prev => {
+      const newPool = new Map(prev)
+      newPool.delete(fileId)
+      return newPool
+    })
+
+    console.log('✅ File removed from local pool:', fileId)
+  }
+
+  const downloadFile = async (fileId: string, ownerId: string) => {
+    try {
+      console.log('🚀 Downloading file:', fileId, 'from owner:', ownerId)
+      
+      // Update download status to 'downloading'
+      setFilePool(prev => {
+        const newPool = new Map(prev)
+        const item = newPool.get(fileId)
+        if (item) {
+          newPool.set(fileId, {
+            ...item,
+            downloadStatus: 'downloading'
+          })
+        }
+        return newPool
+      })
+      
+      // Find the connection to the owner using connectionsRef.current for real-time access
+      const conn = connectionsRef.current.get(ownerId)
+      if (!conn) {
+        console.error('❌ No connection to file owner')
+        setError('No connection to file owner')
+        // Reset download status to 'idle' on error
+        setFilePool(prev => {
+          const newPool = new Map(prev)
+          const item = newPool.get(fileId)
+          if (item) {
+            newPool.set(fileId, {
+              ...item,
+              downloadStatus: 'idle'
+            })
+          }
+          return newPool
+        })
+        return
+      }
+
+      if (!conn.dataChannel || conn.dataChannel.readyState !== 'open') {
+        console.error('❌ Data channel not open:', conn.dataChannel?.readyState)
+        setError('Data channel not open')
+        // Reset download status to 'idle' on error
+        setFilePool(prev => {
+          const newPool = new Map(prev)
+          const item = newPool.get(fileId)
+          if (item) {
+            newPool.set(fileId, {
+              ...item,
+              downloadStatus: 'idle'
+            })
+          }
+          return newPool
+        })
+        return
+      }
+
+      // Send file request
+      const message = {
+        type: 'file-request',
+        data: { fileId }
+      }
+      try {
+        conn.dataChannel.send(JSON.stringify(message))
+        console.log('📤 Sent file request to owner:', ownerId)
+      } catch (sendError) {
+        console.error('❌ Error sending file request:', sendError)
+        setError('Failed to send file request')
+        // Reset download status to 'idle' on error
+        setFilePool(prev => {
+          const newPool = new Map(prev)
+          const item = newPool.get(fileId)
+          if (item) {
+            newPool.set(fileId, {
+              ...item,
+              downloadStatus: 'idle'
+            })
+          }
+          return newPool
+        })
+      }
+    } catch (error) {
+      console.error('Error downloading file:', error)
+      setError('Failed to download file')
+      // Reset download status to 'error' on error
+      setFilePool(prev => {
+        const newPool = new Map(prev)
+        const item = newPool.get(fileId)
+        if (item) {
+          newPool.set(fileId, {
+            ...item,
+            downloadStatus: 'error'
+          })
+        }
+        return newPool
+      })
+    }
+  }
+
+  // Set user nickname
+  const setNickname = useCallback((newNickname: string) => {
+    if (!socket) {
+      console.error('❌ Cannot set nickname - not connected to server')
+      return
+    }
+    
+    console.log('📤 Setting nickname:', newNickname)
+    socket.emit('set-nickname', newNickname)
+  }, [socket])
+
   return {
     isConnected,
     peers,
-    isHost,
     error,
     currentFile,
     fileMetadata,
@@ -928,64 +1343,24 @@ export function useP2PManager(roomId: string) {
     rejectFile,
     downloadEta,
     hostEtaPredictors: peerSendStats,
-    socket
+    socket,
+    filePool,
+    addFileToPool,
+    removeFileFromPool,
+    downloadFile,
+    user,
+    peerNicknames,
+    setNickname
   }
 }
 
 // Utility functions for room management
-export const getStoredHostRoom = (): string | null => {
-  if (typeof window === 'undefined') return null
-  return localStorage.getItem('p2p-current-host-room')
-}
-
-export const clearStoredHostRoom = () => {
+export const clearP2PStorage = () => {
   if (typeof window === 'undefined') return
-  const currentRoom = localStorage.getItem('p2p-current-host-room')
-  localStorage.removeItem('p2p-current-host-room')
-  
-  // Also clear host status and metadata for the current room
-  if (currentRoom) {
-    localStorage.removeItem(`p2p-host-${currentRoom}`)
-    localStorage.removeItem(`p2p-host-metadata-${currentRoom}`)
-    console.log(`🧹 Cleared host data for room: ${currentRoom}`)
-  }
-}
-
-export const isStoredHostForRoom = (roomId: string): boolean => {
-  if (typeof window === 'undefined') return false
-  const hostRoomKey = `p2p-host-${roomId}`
-  const hostMetadataKey = `p2p-host-metadata-${roomId}`
-  
-  const isHost = localStorage.getItem(hostRoomKey) === 'true'
-  const hasMetadata = localStorage.getItem(hostMetadataKey) !== null
-  
-  console.log(`🔍 Checking stored host status for room ${roomId}:`, {
-    isHost,
-    hasMetadata,
-    metadata: localStorage.getItem(hostMetadataKey),
-    finalResult: isHost && hasMetadata
-  })
-  
-  return isHost && hasMetadata
-}
-
-export const debugHostStorage = (roomId: string): void => {
-  if (typeof window === 'undefined') {
-    console.log('🚫 Cannot debug storage: not in browser environment')
-    return
-  }
-  
-  const hostRoomKey = `p2p-host-${roomId}`
-  const hostMetadataKey = `p2p-host-metadata-${roomId}`
-  const currentHostRoom = 'p2p-current-host-room'
-  
-  console.log(`🔍 HOST STORAGE DEBUG for room ${roomId}:`)
-  console.log(`  🏠 Current host room:`, localStorage.getItem(currentHostRoom))
-  console.log(`  🏅 Host status:`, localStorage.getItem(hostRoomKey))
-  console.log(`  🏮 Host metadata:`, localStorage.getItem(hostMetadataKey))
-  console.log(`  ✅ Is stored host:`, isStoredHostForRoom(roomId))
-  
-  // List all p2p related localStorage keys
+  // Clear all p2p related localStorage keys
   const allKeys = Object.keys(localStorage).filter(key => key.startsWith('p2p-'))
-  console.log(`  🗾 All P2P localStorage keys:`, allKeys)
+  allKeys.forEach(key => {
+    localStorage.removeItem(key)
+  })
+  console.log(`🧹 Cleared all P2P storage data`)
 }

@@ -62,20 +62,20 @@ export default function TransferControls({
     <div className="bg-white rounded-2xl shadow-lg p-6">
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-lg font-semibold text-gray-900">
-          File Transfer
+          文件传输
         </h3>
         <div className="flex items-center space-x-2">
           {isPaused ? (
             <span className="px-2 py-1 bg-yellow-100 text-yellow-800 text-sm font-medium rounded-full">
-              Paused
+              已暂停
             </span>
           ) : isTransferActive ? (
             <span className="px-2 py-1 bg-green-100 text-green-800 text-sm font-medium rounded-full">
-              Active
+              进行中
             </span>
           ) : (
             <span className="px-2 py-1 bg-gray-100 text-gray-600 text-sm font-medium rounded-full">
-              Idle
+              空闲
             </span>
           )}
         </div>
@@ -86,7 +86,7 @@ export default function TransferControls({
           {/* Progress Bar */}
           <div className="mb-4">
             <div className="flex items-center justify-between text-sm text-gray-600 mb-2">
-              <span>Progress</span>
+              <span>进度</span>
               <span className="font-medium text-gray-900">
                 {progress.percentage.toFixed(1)}%
               </span>
@@ -108,13 +108,13 @@ export default function TransferControls({
           {/* Transfer Stats */}
           <div className="grid grid-cols-2 gap-4 mb-6 text-sm">
             <div>
-              <span className="block text-gray-600">Transfer Speed</span>
+              <span className="block text-gray-600">传输速度</span>
               <span className="font-semibold text-gray-900 speed-indicator">
                 {formatSpeed(progress.speed)}
               </span>
             </div>
             <div>
-              <span className="block text-gray-600">Time Remaining</span>
+              <span className="block text-gray-600">剩余时间</span>
               <span className="font-semibold text-gray-900">
                 {formatEta(progress.eta)}
               </span>
@@ -134,7 +134,7 @@ export default function TransferControls({
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.828 14.828a4 4 0 01-5.656 0M9 10h1m4 0h1m-6 4h.01M12 2a10 10 0 1010 10A10 10 0 0012 2z" />
             </svg>
-            <span>Resume</span>
+            <span>恢复</span>
           </button>
         ) : (
           <button
@@ -145,7 +145,7 @@ export default function TransferControls({
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
-            <span>Pause</span>
+            <span>暂停</span>
           </button>
         )}
 
@@ -156,7 +156,7 @@ export default function TransferControls({
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
           </svg>
-          <span>Cancel</span>
+          <span>取消</span>
         </button>
       </div>
 
@@ -168,7 +168,7 @@ export default function TransferControls({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
             </svg>
             <span className="text-sm text-yellow-800">
-              Transfer is paused. Click Resume to continue downloading.
+              传输已暂停。点击恢复以继续下载。
             </span>
           </div>
         </div>
@@ -181,7 +181,7 @@ export default function TransferControls({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <span className="text-sm text-blue-800">
-              Transfer will resume automatically when the host reconnects.
+              当主持人重新连接时，传输将自动恢复。
             </span>
           </div>
         </div>
@@ -194,7 +194,7 @@ export default function TransferControls({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
             <span className="text-sm text-green-800">
-              Transfer completed successfully! File is ready for download.
+              传输成功完成！文件已准备好下载。
             </span>
           </div>
         </div>

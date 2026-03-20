@@ -20,6 +20,7 @@ export interface FileMetadata {
   totalChunks: number
   sha256?: string // Optional for MVP
   createdAt: number
+  ownerId: string // 文件拥有者 ID
 }
 
 export interface ChunkInfo {
@@ -53,6 +54,9 @@ export type P2PMessageType =
   | 'NEED'           // Request missing chunks (resume)
   | 'END'            // Transfer complete
   | 'ERROR'          // Error occurred
+  | 'FILE_POOL_ADD'  // Add file to pool
+  | 'FILE_POOL_REMOVE' // Remove file from pool
+  | 'FILE_POOL_SYNC'  // Sync file pool
 
 export interface P2PMessage {
   type: P2PMessageType
@@ -184,12 +188,20 @@ export interface UIState {
   error: string | null
 }
 
+// File Pool Types
+export interface FilePoolItem {
+  metadata: FileMetadata
+  status: 'available' | 'unavailable' // 当拥有者离线时为 unavailable
+  downloadStatus: 'idle' | 'downloading' | 'completed' | 'error'
+  downloadedBy: Set<string> // 已下载的用户 ID
+  lastUpdated: number
+}
+
 // Room Types
 export interface Room {
   id: string
-  hostId: string
   peers: Set<string>
-  fileId?: string
+  filePool: Map<string, FilePoolItem> // fileId -> FilePoolItem
   createdAt: number
 }
 
@@ -221,6 +233,10 @@ export interface UseP2PReturn {
   sendMessage: (peerId: string, message: P2PMessage) => Promise<void>
   disconnect: (peerId: string) => void
   error: string | null
+  filePool: Map<string, FilePoolItem>
+  addFileToPool: (file: File) => Promise<void>
+  removeFileFromPool: (fileId: string) => void
+  downloadFile: (fileId: string, ownerId: string) => Promise<void>
 }
 
 export interface UseFileSenderReturn {

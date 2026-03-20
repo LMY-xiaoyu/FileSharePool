@@ -84,7 +84,7 @@ export function FileTransferSkeleton() {
 // Loading overlay for transitions
 export function LoadingOverlay({ 
   show, 
-  message = "Loading...",
+  message = "加载中...",
   children 
 }: { 
   show: boolean

@@ -3,28 +3,15 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { generateRoomId, isValidRoomId } from "@/signaling";
-import {
-  getStoredHostRoom,
-  clearStoredHostRoom,
-  isStoredHostForRoom,
-} from "@/p2p-manager-fixed";
+
 import { LoadingOverlay } from "./components/LoadingSkeleton";
 
 export default function HomePage() {
   const router = useRouter();
   const [roomId, setRoomId] = useState("");
   const [error, setError] = useState("");
-  const [storedHostRoom, setStoredHostRoom] = useState<string | null>(null);
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [isJoiningRoom, setIsJoiningRoom] = useState(false);
-
-  // Check for stored host room on component mount
-  useEffect(() => {
-    const hostRoom = getStoredHostRoom();
-    if (hostRoom && isStoredHostForRoom(hostRoom)) {
-      setStoredHostRoom(hostRoom);
-    }
-  }, []);
 
   const handleCreateRoom = async () => {
     setIsCreatingRoom(true);
@@ -36,19 +23,19 @@ export default function HomePage() {
       await new Promise(resolve => setTimeout(resolve, 500));
       router.push(`/r/${newRoomId}`);
     } catch (err) {
-      setError("Failed to create room");
+      setError("创建房间失败");
       setIsCreatingRoom(false);
     }
   };
 
   const handleJoinRoom = async () => {
     if (!roomId.trim()) {
-      setError("Please enter a room ID");
+      setError("请输入房间 ID");
       return;
     }
 
     if (!isValidRoomId(roomId)) {
-      setError("Invalid room ID format");
+      setError("无效的房间 ID 格式");
       return;
     }
 
@@ -60,7 +47,7 @@ export default function HomePage() {
       await new Promise(resolve => setTimeout(resolve, 500));
       router.push(`/r/${roomId}`);
     } catch (err) {
-      setError("Failed to join room");
+      setError("加入房间失败");
       setIsJoiningRoom(false);
     }
   };
@@ -74,110 +61,18 @@ export default function HomePage() {
     if (error) setError("");
   };
 
-  const handleReturnToHostRoom = () => {
-    if (storedHostRoom) {
-      router.push(`/r/${storedHostRoom}`);
-    }
-  };
-
-  const handleCreateNewRoom = async () => {
-    setIsCreatingRoom(true);
-    setError("");
-    
-    try {
-      // Clear the stored host room when creating a new one
-      clearStoredHostRoom();
-      setStoredHostRoom(null);
-      const newRoomId = generateRoomId();
-      // Add a small delay to show loading state
-      await new Promise(resolve => setTimeout(resolve, 500));
-      router.push(`/r/${newRoomId}`);
-    } catch (err) {
-      setError("Failed to create room");
-      setIsCreatingRoom(false);
-    }
-  };
-
-  const handleDismissHostRoom = () => {
-    clearStoredHostRoom();
-    setStoredHostRoom(null);
-  };
-
   return (
     <div className="max-w-sm mx-auto sm:max-w-lg md:max-w-xl lg:max-w-2xl xl:max-w-4xl px-4 sm:px-6 lg:px-8">
-      {/* Host Room Restoration Banner */}
-      {storedHostRoom && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
-                <svg
-                  className="w-5 h-5 text-blue-600"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M5.121 17.804A13.937 13.937 0 0112 16c2.5 0 4.847.655 6.879 1.804M15 10a3 3 0 11-6 0 3 3 0 016 0zm6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                  />
-                </svg>
-              </div>
-              <div>
-                <h3 className="font-semibold text-blue-900">
-                  Welcome back, Host!
-                </h3>
-                <p className="text-sm text-blue-700">
-                  You have an active room:{" "}
-                  <span className="font-mono font-bold text-gray-900">
-                    {storedHostRoom}
-                  </span>
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-2">
-              <button
-                onClick={handleReturnToHostRoom}
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium"
-              >
-                Return to Room
-              </button>
-              <button
-                onClick={handleDismissHostRoom}
-                className="p-2 text-blue-500 hover:text-blue-700 transition-colors"
-                title="Dismiss"
-              >
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M6 18L18 6M6 6l12 12"
-                  />
-                </svg>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <div className="text-center mb-8 sm:mb-12">
         <h1 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-bold text-gray-900 mb-3 sm:mb-4">
-          Share Files Directly
+          直接分享文件
         </h1>
         <p className="text-base sm:text-lg lg:text-xl text-gray-600 mb-2">
-          Peer-to-peer file sharing with WebRTC
+          使用 WebRTC 的点对点文件分享
         </p>
         <p className="text-xs sm:text-sm text-gray-500 leading-relaxed max-w-md sm:max-w-lg mx-auto">
-          No servers, no storage, no tracking. Just direct browser-to-browser
-          transfers.
+          无服务器，无存储，无追踪。仅需浏览器之间的直接传输。
         </p>
       </div>
 
@@ -185,11 +80,11 @@ export default function HomePage() {
         <div className="space-y-6">
           <div>
             <h2 className="text-lg sm:text-xl lg:text-2xl font-semibold text-gray-900 mb-4 sm:mb-6 text-center">
-              Get Started
+              开始使用
             </h2>
 
             <div className="space-y-4">
-              <LoadingOverlay show={isCreatingRoom} message="Creating room...">
+              <LoadingOverlay show={isCreatingRoom} message="创建房间中...">
                 <button
                   onClick={handleCreateRoom}
                   disabled={isCreatingRoom || isJoiningRoom}
@@ -212,7 +107,7 @@ export default function HomePage() {
                       />
                     </svg>
                   )}
-                  <span>{isCreatingRoom ? 'Creating...' : 'Create New Room'}</span>
+                  <span>{isCreatingRoom ? '创建中...' : '创建新房间'}</span>
                 </button>
               </LoadingOverlay>
 
@@ -222,7 +117,7 @@ export default function HomePage() {
                 </div>
                 <div className="relative flex justify-center text-sm">
                   <span className="px-2 bg-white text-gray-500">
-                    Or join an existing room
+                    或加入现有房间
                   </span>
                 </div>
               </div>
@@ -233,14 +128,14 @@ export default function HomePage() {
                     htmlFor="roomId"
                     className="block text-sm font-medium text-gray-700 mb-1"
                   >
-                    Room ID
+                    房间 ID
                   </label>
                   <input
                     type="text"
                     id="roomId"
                     value={roomId}
                     onChange={handleInputChange}
-                    placeholder="Enter 8-character room ID"
+                    placeholder="输入 8 位房间 ID"
                     className="w-full px-3 sm:px-4 py-2.5 sm:py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-center text-base sm:text-lg font-mono tracking-wider text-gray-900"
                     maxLength={8}
                   />
@@ -249,18 +144,18 @@ export default function HomePage() {
                   )}
                 </div>
 
-                <LoadingOverlay show={isJoiningRoom} message="Joining room...">
-                  <button
-                    onClick={handleJoinRoom}
-                    disabled={!roomId.trim() || isCreatingRoom || isJoiningRoom}
-                    className="w-full bg-gray-600 text-white py-2.5 sm:py-3 px-4 sm:px-6 rounded-lg font-semibold hover:bg-gray-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors duration-200 flex items-center justify-center space-x-2 text-sm sm:text-base"
-                  >
-                    {isJoiningRoom ? (
-                      <div className="animate-spin w-5 h-5 border-2 border-white border-t-transparent rounded-full" />
-                    ) : null}
-                    <span>{isJoiningRoom ? 'Joining...' : 'Join Room'}</span>
-                  </button>
-                </LoadingOverlay>
+                <LoadingOverlay show={isJoiningRoom} message="加入房间中...">
+                <button
+                  onClick={handleJoinRoom}
+                  disabled={!roomId.trim() || isCreatingRoom || isJoiningRoom}
+                  className="w-full bg-gray-600 text-white py-2.5 sm:py-3 px-4 sm:px-6 rounded-lg font-semibold hover:bg-gray-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors duration-200 flex items-center justify-center space-x-2 text-sm sm:text-base"
+                >
+                  {isJoiningRoom ? (
+                    <div className="animate-spin w-5 h-5 border-2 border-white border-t-transparent rounded-full" />
+                  ) : null}
+                  <span>{isJoiningRoom ? '加入中...' : '加入房间'}</span>
+                </button>
+              </LoadingOverlay>
               </div>
             </div>
           </div>
@@ -284,10 +179,9 @@ export default function HomePage() {
               />
             </svg>
           </div>
-          <h3 className="font-semibold text-gray-900 mb-2 text-sm sm:text-base">Secure Transfer</h3>
+          <h3 className="font-semibold text-gray-900 mb-2 text-sm sm:text-base">安全传输</h3>
           <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
-            Files are transferred directly between browsers using encrypted
-            WebRTC connections.
+            文件通过加密的 WebRTC 连接在浏览器之间直接传输。
           </p>
         </div>
 
@@ -307,10 +201,9 @@ export default function HomePage() {
               />
             </svg>
           </div>
-          <h3 className="font-semibold text-gray-900 mb-2 text-sm sm:text-base">Fast & Direct</h3>
+          <h3 className="font-semibold text-gray-900 mb-2 text-sm sm:text-base">快速直接</h3>
           <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
-            No upload to servers. Files stream directly from sender to receiver
-            at full speed.
+            无需上传到服务器。文件以全速直接从发送者流向接收者。
           </p>
         </div>
 
@@ -330,19 +223,16 @@ export default function HomePage() {
               />
             </svg>
           </div>
-          <h3 className="font-semibold text-gray-900 mb-2 text-sm sm:text-base">Privacy First</h3>
+          <h3 className="font-semibold text-gray-900 mb-2 text-sm sm:text-base">隐私优先</h3>
           <p className="text-xs sm:text-sm text-gray-600 leading-relaxed">
-            No file storage, no tracking, no accounts. Your data stays between
-            you and your peers.
+            无文件存储，无追踪，无账户。您的数据仅在您和您的同伴之间传递。
           </p>
         </div>
       </div>
 
       <div className="mt-6 sm:mt-8 text-center">
         <p className="text-xs sm:text-sm text-gray-500 leading-relaxed max-w-2xl mx-auto px-4">
-          <strong>How it works:</strong> Create or join a room, share files
-          directly with peers. Files are chunked and streamed in real-time with
-          pause/resume support.
+          <strong>工作原理：</strong> 创建或加入房间，直接与同伴分享文件。文件会被分块并实时流式传输，支持暂停/恢复。
         </p>
       </div>
     </div>

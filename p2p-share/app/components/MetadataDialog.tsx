@@ -72,7 +72,7 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
         {/* Header */}
         <div className="bg-gradient-to-r from-blue-500 to-purple-600 text-white p-4 sm:p-6">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg sm:text-xl font-semibold">Incoming File</h2>
+            <h2 className="text-lg sm:text-xl font-semibold">传入文件</h2>
             <button
               onClick={onReject}
               className="text-white hover:text-gray-200 transition-colors duration-200"
@@ -83,7 +83,7 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
             </button>
           </div>
           <p className="text-blue-100 mt-1 text-sm sm:text-base">
-            The host wants to share a file with you
+            主持人想要与您分享一个文件
           </p>
         </div>
 
@@ -101,7 +101,7 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
               
               <div className="space-y-2 text-xs sm:text-sm text-gray-600">
                 <div className="flex items-center justify-between">
-                  <span>Size:</span>
+                  <span>大小：</span>
                   <span className="font-medium text-gray-900">
                     {formatBytes(metadata.size)}
                   </span>
@@ -109,7 +109,7 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
                 
                 {metadata.type && (
                   <div className="flex items-center justify-between">
-                    <span>Type:</span>
+                    <span>类型：</span>
                     <span className="font-medium text-gray-900 truncate ml-2">
                       {metadata.type}
                     </span>
@@ -117,14 +117,14 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
                 )}
                 
                 <div className="flex items-center justify-between">
-                  <span>Chunks:</span>
+                  <span>块数：</span>
                   <span className="font-medium text-gray-900">
                     {metadata.totalChunks.toLocaleString()}
                   </span>
                 </div>
                 
                 <div className="flex items-center justify-between">
-                  <span>Est. Time:</span>
+                  <span>预计时间：</span>
                   <span className="font-medium text-gray-900">
                     {estimateTransferTime(metadata.size)}
                   </span>
@@ -140,12 +140,12 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <div>
-                <h4 className="font-medium text-blue-900 mb-1 text-sm sm:text-base">Transfer Details</h4>
+                <h4 className="font-medium text-blue-900 mb-1 text-sm sm:text-base">传输详情</h4>
                 <ul className="text-xs sm:text-sm text-blue-700 space-y-1">
-                  <li>• Direct peer-to-peer transfer (no servers)</li>
-                  <li className="hidden sm:block">• Chunked streaming with pause/resume support</li>
-                  <li>• File is stored locally in your browser</li>
-                  <li className="hidden sm:block">• Transfer can be paused and resumed anytime</li>
+                  <li>• 直接点对点传输（无服务器）</li>
+                  <li className="hidden sm:block">• 分块流式传输，支持暂停/恢复</li>
+                  <li>• 文件存储在您的浏览器本地</li>
+                  <li className="hidden sm:block">• 传输可以随时暂停和恢复</li>
                 </ul>
               </div>
             </div>
@@ -158,10 +158,10 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
               </svg>
               <div>
-                <h4 className="font-medium text-amber-900 mb-1 text-sm sm:text-base">Security Notice</h4>
+                <h4 className="font-medium text-amber-900 mb-1 text-sm sm:text-base">安全提示</h4>
                 <p className="text-xs sm:text-sm text-amber-700">
-                  Only accept files from trusted sources. Always scan downloaded files 
-                  <span className="hidden sm:inline"> with your antivirus software</span> before opening them.
+                  只接受来自可信来源的文件。在打开下载的文件之前，
+                  <span className="hidden sm:inline"> 请始终使用防病毒软件</span> 扫描它们。
                 </p>
               </div>
             </div>
@@ -176,7 +176,7 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
               <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
-              <span>Accept & Download</span>
+              <span>接受并下载</span>
             </button>
             
             <button
@@ -186,7 +186,7 @@ export default function MetadataDialog({ metadata, onAccept, onReject }: Metadat
               <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
-              <span>Decline</span>
+              <span>拒绝</span>
             </button>
           </div>
         </div>

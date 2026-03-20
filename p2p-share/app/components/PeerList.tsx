@@ -5,20 +5,24 @@ import { formatBytes, formatSpeed } from "@/chunking";
 
 interface PeerListProps {
   peers: PeerInfo[];
-  isHost: boolean;
   connections: Map<string, PeerConnection>;
   transferProgress?: Map<string, any>;
   socket?: any;
   hostEta?: any; // host-side ETA predictor
+  selectedPeer: string | null;
+  onSelectPeer: (peerId: string | null) => void;
+  peerNicknames: Map<string, string>;
 }
 
 export default function PeerList({
   peers,
-  isHost,
   connections,
   transferProgress = new Map(),
   socket,
   hostEta,
+  selectedPeer,
+  onSelectPeer,
+  peerNicknames,
 }: PeerListProps) {
   const getConnectionState = (peerId: string) => {
     const connection = connections.get(peerId);
@@ -45,15 +49,15 @@ export default function PeerList({
   const getStatusText = (state: string) => {
     switch (state) {
       case "connected":
-        return "Connected";
+        return "已连接";
       case "connecting":
-        return "Connecting";
+        return "连接中";
       case "disconnected":
-        return "Disconnected";
+        return "已断开";
       case "failed":
-        return "Failed";
+        return "失败";
       default:
-        return "Unknown";
+        return "未知";
     }
   };
 
@@ -61,13 +65,8 @@ export default function PeerList({
     <div className="bg-white rounded-xl shadow-sm p-4 sm:p-6">
       <div className="flex items-center justify-between mb-3 sm:mb-4">
         <h3 className="font-semibold text-gray-900 text-sm sm:text-base">
-          Peers ({peers.length})
+          同伴 ({peers.length})
         </h3>
-        {isHost && (
-          <span className="px-2 py-1 bg-blue-100 text-blue-800 text-xs font-medium rounded-full">
-            HOST
-          </span>
-        )}
       </div>
 
       {peers.length === 0 ? (
@@ -87,9 +86,9 @@ export default function PeerList({
               />
             </svg>
           </div>
-          <p className="text-gray-500 text-xs sm:text-sm">No peers connected</p>
+          <p className="text-gray-500 text-xs sm:text-sm">暂无同伴连接</p>
           <p className="text-gray-400 text-xs mt-1">
-            Share the room link to invite others
+            分享房间链接邀请他人
           </p>
         </div>
       ) : (
@@ -101,38 +100,32 @@ export default function PeerList({
             return (
               <div
                 key={peer.id}
-                className="border border-gray-200 rounded-lg p-3 sm:p-4 hover:bg-gray-50 transition-colors duration-200"
+                className={`border rounded-lg p-3 sm:p-4 hover:bg-gray-50 transition-colors duration-200 cursor-pointer ${selectedPeer === peer.id ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}`}
+                onClick={() => onSelectPeer(selectedPeer === peer.id ? null : peer.id)}
               >
                 <div className="flex items-start justify-between mb-2">
                   <div className="flex items-center space-x-2 sm:space-x-3 flex-1 min-w-0">
                     <div className="w-7 h-7 sm:w-8 sm:h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center flex-shrink-0">
                       <span className="text-white text-xs sm:text-sm font-semibold">
-                        {peer.id.slice(0, 2).toUpperCase()}
+                        {peer.nickname ? peer.nickname.charAt(0).toUpperCase() : peer.id.slice(0, 2).toUpperCase()}
                       </span>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center space-x-1 sm:space-x-2">
-                        <span className="font-medium text-gray-900 text-xs sm:text-sm truncate">
-                          Peer {peer.id.slice(0, 6)}
-                          <span className="hidden sm:inline">
-                            {peer.id.slice(6, 8)}
+                        <div className="flex items-center space-x-1 sm:space-x-2">
+                          <span className="font-medium text-gray-900 text-xs sm:text-sm truncate">
+                            {peer.nickname || `同伴 ${peer.id.slice(0, 8)}`}
                           </span>
-                        </span>
-                        {peer.isHost && (
-                          <span className="px-1 sm:px-1.5 py-0.5 bg-orange-100 text-orange-800 text-xs font-medium rounded flex-shrink-0">
-                            HOST
-                          </span>
-                        )}
-                      </div>
+                        </div>
                       <p className="text-xs text-gray-500 truncate">
                         <span className="sm:hidden">
-                          Joined{" "}
-                          {new Date(peer.joinedAt).toLocaleTimeString([], {
-                            timeStyle: "short",
-                          })}
+                          加入于 {
+                            new Date(peer.joinedAt).toLocaleTimeString([], {
+                              timeStyle: "short",
+                            })
+                          }
                         </span>
                         <span className="hidden sm:inline">
-                          Joined {new Date(peer.joinedAt).toLocaleTimeString()}
+                          加入于 {new Date(peer.joinedAt).toLocaleTimeString()}
                         </span>
                       </p>
                     </div>
@@ -160,7 +153,7 @@ export default function PeerList({
                 {progress && (
                   <div className="mt-2 sm:mt-3 space-y-2">
                     <div className="flex items-center justify-between text-xs sm:text-sm">
-                      <span className="text-gray-600">Progress</span>
+                      <span className="text-gray-600">进度</span>
                       <span className="font-medium text-gray-900 font-mono">
                         {progress.percentage.toFixed(1)}%
                       </span>
@@ -198,10 +191,10 @@ export default function PeerList({
                       )}
                     </div>
 
-                    {/* Enhanced ETA Display */}
+                    {/* 增强的 ETA 显示 */}
                     <div className="text-xs text-gray-500 flex items-center justify-between">
                       <span className="flex items-center space-x-1">
-                        <span>ETA:</span>
+                        <span>预计完成时间：</span>
                         {progress.eta &&
                           progress.eta !== "calculating..." &&
                           progress.eta !== "—" && (
@@ -217,7 +210,7 @@ export default function PeerList({
                           )}
                         {progress.eta === "calculating..." && (
                           <span className="text-yellow-600">
-                            calculating...
+                            计算中...
                           </span>
                         )}
                         {progress.eta === "—" && (
@@ -235,7 +228,7 @@ export default function PeerList({
 
                     {progress.status === "error" && progress.error && (
                       <div className="text-xs text-red-600 bg-red-50 p-2 rounded break-all">
-                        Error: {progress.error}
+                        错误：{progress.error}
                       </div>
                     )}
                   </div>
@@ -245,18 +238,18 @@ export default function PeerList({
                 {connectionState === "connected" && (
                   <div className="mt-2 sm:mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4 text-xs text-gray-500">
                     <div className="flex justify-between sm:block">
-                      <span className="font-medium">Connection</span>
+                      <span className="font-medium">连接</span>
                       <span className="flex items-center">
                         <div className="w-2 h-2 bg-green-400 rounded-full mr-1"></div>
-                        <span className="sm:hidden">Direct</span>
-                        <span className="hidden sm:inline">WebRTC Direct</span>
+                        <span className="sm:hidden">直接</span>
+                        <span className="hidden sm:inline">WebRTC 直接</span>
                       </span>
                     </div>
                     <div className="flex justify-between sm:block">
-                      <span className="font-medium">Data Channel</span>
+                      <span className="font-medium">数据通道</span>
                       <span className="flex items-center">
                         <div className="w-2 h-2 bg-green-400 rounded-full mr-1"></div>
-                        <span className="sm:inline">Open</span>
+                        <span className="sm:inline">已打开</span>
                       </span>
                     </div>
                   </div>
@@ -271,17 +264,17 @@ export default function PeerList({
       {peers.length > 0 && (
         <div className="mt-4 sm:mt-6 pt-3 sm:pt-4 border-t border-gray-200">
           <h4 className="text-xs sm:text-sm font-medium text-gray-900 mb-2">
-            Room Statistics
+            房间统计
           </h4>
           <div className="grid grid-cols-2 gap-3 sm:gap-4 text-xs text-gray-600">
             <div className="text-center sm:text-left">
-              <span className="block">Total Peers</span>
+              <span className="block">总同伴数</span>
               <span className="font-semibold text-gray-900 text-sm sm:text-base">
                 {peers.length}
               </span>
             </div>
             <div className="text-center sm:text-left">
-              <span className="block">Connected</span>
+              <span className="block">已连接</span>
               <span className="font-semibold text-green-600 text-sm sm:text-base">
                 {
                   peers.filter((p) => getConnectionState(p.id) === "connected")

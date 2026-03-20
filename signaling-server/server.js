@@ -43,6 +43,8 @@ const io = new Server(server, {
 // Room and peer management
 const rooms = new Map();
 const peerToRoom = new Map();
+const peerToNickname = new Map(); // Map of socket ID to nickname
+const roomToNicknames = new Map(); // Map of room ID to set of nicknames
 
 // Room management helper functions
 function createRoom(roomId) {
@@ -52,9 +54,12 @@ function createRoom(roomId) {
       host: null,
       peers: new Set(),
       fileId: null,
+      filePool: new Map(), // File pool for the room
+      nicknames: new Set(), // Set of nicknames in the room
       createdAt: Date.now(),
       lastActivity: Date.now(),
     });
+    roomToNicknames.set(roomId, new Set());
   }
   return rooms.get(roomId);
 }
@@ -83,6 +88,21 @@ function addPeerToRoom(roomId, socketId, isHost = false) {
   room.lastActivity = Date.now();
   peerToRoom.set(socketId, roomId);
 
+  // Generate default nickname for new user
+  let defaultNickname = `用户${Math.floor(Math.random() * 10000)}`;
+  let counter = 1;
+  while (room.nicknames.has(defaultNickname)) {
+    defaultNickname = `用户${Math.floor(Math.random() * 10000)}`;
+    counter++;
+  }
+  
+  // Set nickname for the peer
+  peerToNickname.set(socketId, defaultNickname);
+  room.nicknames.add(defaultNickname);
+  roomToNicknames.get(roomId)?.add(defaultNickname);
+  
+  console.log(`👤 Assigned nickname "${defaultNickname}" to ${socketId} in room ${roomId}`);
+
   console.log(
     `📊 Room ${roomId}: host=${room.host}, peers=${Array.from(room.peers).join(
       ", "
@@ -102,14 +122,25 @@ function removePeerFromRoom(socketId) {
   room.peers.delete(socketId);
   peerToRoom.delete(socketId);
 
+  // Remove nickname from maps
+  const nickname = peerToNickname.get(socketId);
+  if (nickname) {
+    peerToNickname.delete(socketId);
+    room.nicknames.delete(nickname);
+    roomToNicknames.get(roomId)?.delete(nickname);
+    console.log(`👤 Removed nickname "${nickname}" from ${socketId} in room ${roomId}`);
+  }
+
   // If host left, assign new host
   if (room.host === socketId && room.peers.size > 0) {
     room.host = room.peers.values().next().value;
   }
 
-  // Clean up empty rooms
+  // Clean up empty rooms immediately
   if (room.peers.size === 0) {
+    console.log(`🏠 Destroying room ${roomId} - no peers left`);
     rooms.delete(roomId);
+    roomToNicknames.delete(roomId);
     return null;
   }
 
@@ -121,11 +152,98 @@ function getRoomPeers(roomId) {
   const room = rooms.get(roomId);
   if (!room) return [];
 
-  return Array.from(room.peers).map((peerId) => ({
+  return Array.from(room.peers).map(peerId => ({
     id: peerId,
-    isHost: peerId === room.host,
-    joinedAt: Date.now(), // In production, track actual join time
+    nickname: peerToNickname.get(peerId) || `用户${peerId.slice(0, 8)}`,
+    isHost: peerId === room.host
   }));
+}
+
+function setPeerNickname(socketId, newNickname) {
+  const roomId = peerToRoom.get(socketId);
+  if (!roomId) return { success: false, message: 'Not in a room' };
+
+  const room = rooms.get(roomId);
+  if (!room) return { success: false, message: 'Room not found' };
+
+  // Check if nickname is already in use
+  if (room.nicknames.has(newNickname)) {
+    return { success: false, message: 'Nickname already in use' };
+  }
+
+  // Remove old nickname
+  const oldNickname = peerToNickname.get(socketId);
+  if (oldNickname) {
+    room.nicknames.delete(oldNickname);
+    roomToNicknames.get(roomId)?.delete(oldNickname);
+  }
+
+  // Set new nickname
+  peerToNickname.set(socketId, newNickname);
+  room.nicknames.add(newNickname);
+  roomToNicknames.get(roomId)?.add(newNickname);
+
+  console.log(`👤 Updated nickname for ${socketId}: ${oldNickname} -> ${newNickname}`);
+  return { success: true, message: 'Nickname updated successfully' };
+}
+
+// File pool management functions
+function addFileToRoomPool(roomId, fileData) {
+  const room = rooms.get(roomId);
+  if (!room) return false;
+
+  room.filePool.set(fileData.fileId, fileData);
+  room.lastActivity = Date.now();
+  console.log(`📄 Added file ${fileData.metadata.name} to room ${roomId} pool`);
+  return true;
+}
+
+function removeFileFromRoomPool(roomId, fileId, peerId) {
+  const room = rooms.get(roomId);
+  if (!room) return false;
+
+  const fileData = room.filePool.get(fileId);
+  if (!fileData) return false;
+
+  // Only allow the owner to remove the file
+  if (fileData.metadata.ownerId !== peerId) {
+    console.log(`⚠️  ${peerId} tried to remove file ${fileId} but is not the owner`);
+    return false;
+  }
+
+  room.filePool.delete(fileId);
+  room.lastActivity = Date.now();
+  console.log(`📄 Removed file ${fileId} from room ${roomId} pool`);
+  return true;
+}
+
+function getRoomFilePool(roomId) {
+  const room = rooms.get(roomId);
+  if (!room) return [];
+
+  return Array.from(room.filePool.values());
+}
+
+function removePeerFilesFromPool(roomId, peerId) {
+  const room = rooms.get(roomId);
+  if (!room) return;
+
+  const filesToRemove = [];
+  room.filePool.forEach((fileData, fileId) => {
+    if (fileData.metadata.ownerId === peerId) {
+      filesToRemove.push(fileId);
+    }
+  });
+
+  filesToRemove.forEach(fileId => {
+    room.filePool.delete(fileId);
+    console.log(`📄 Removed file ${fileId} from room ${roomId} pool - owner left`);
+  });
+
+  if (filesToRemove.length > 0) {
+    room.lastActivity = Date.now();
+  }
+  return filesToRemove;
 }
 
 // Socket.IO connection handling
@@ -159,17 +277,27 @@ io.on("connection", (socket) => {
       );
       const peers = getRoomPeers(roomId);
       const isHost = room.host === socket.id;
+      const currentUser = peers.find(p => p.id === socket.id);
+
+      console.log(`👤 Current user info:`, currentUser);
+      console.log(`👤 All peers:`, peers);
 
       // Notify the joining peer
       socket.emit("joined", {
         roomId,
         peers: peers.filter((p) => p.id !== socket.id), // Exclude self
         isHost,
+        user: currentUser || {
+          id: socket.id,
+          nickname: peerToNickname.get(socket.id) || `用户${socket.id.slice(0, 8)}`,
+          isHost
+        }, // Send current user info
       });
 
       // Notify other peers in the room
       socket.to(roomId).emit("peer-joined", {
         id: socket.id,
+        nickname: peerToNickname.get(socket.id) || `用户${socket.id.slice(0, 8)}`,
         isHost,
         joinedAt: Date.now(),
       });
@@ -246,6 +374,109 @@ io.on("connection", (socket) => {
     }
   });
 
+  // Handle file pool operations
+  socket.on("file-pool-add", (fileData) => {
+    try {
+      const roomId = peerToRoom.get(socket.id);
+      if (!roomId) return;
+
+      console.log(`📄 Received file pool add from ${socket.id} in room ${roomId}`);
+      console.log(`📄 File: ${fileData.metadata.name}, ID: ${fileData.fileId}`);
+
+      // Add file to room pool
+      const success = addFileToRoomPool(roomId, fileData);
+      if (success) {
+        // Broadcast file pool add to all peers in room
+        socket.to(roomId).emit("file-pool-add", fileData);
+        console.log(`📤 Broadcasted file pool add to room ${roomId}`);
+      } else {
+        console.error(`❌ Failed to add file to room ${roomId} pool`);
+      }
+    } catch (error) {
+      console.error("Error handling file pool add:", error);
+    }
+  });
+
+  // Handle nickname setting
+  socket.on("set-nickname", (newNickname) => {
+    try {
+      console.log(`👤 ${socket.id} attempting to set nickname: ${newNickname}`);
+      
+      const result = setPeerNickname(socket.id, newNickname);
+      
+      if (result.success) {
+        const roomId = peerToRoom.get(socket.id);
+        if (roomId) {
+          // Emit to the user that nickname was updated
+          socket.emit("nickname-updated", {
+            success: true,
+            nickname: newNickname,
+          });
+          
+          // Broadcast to other peers in the room that this user's nickname changed
+          socket.to(roomId).emit("peer-nickname-changed", {
+            peerId: socket.id,
+            nickname: newNickname,
+          });
+          
+          console.log(`📢 Broadcasted nickname change for ${socket.id} to room ${roomId}`);
+        }
+      } else {
+        socket.emit("nickname-updated", {
+          success: false,
+          message: result.message,
+        });
+      }
+      
+    } catch (error) {
+      console.error("Error handling set-nickname event:", error);
+      socket.emit("nickname-updated", {
+        success: false,
+        message: "An error occurred while updating nickname",
+      });
+    }
+  });
+
+  socket.on("file-pool-remove", (data) => {
+    try {
+      const roomId = peerToRoom.get(socket.id);
+      if (!roomId) return;
+
+      const { fileId } = data;
+      console.log(`📄 Received file pool remove from ${socket.id} in room ${roomId}`);
+      console.log(`📄 File ID: ${fileId}`);
+
+      // Remove file from room pool
+      const success = removeFileFromRoomPool(roomId, fileId, socket.id);
+      if (success) {
+        // Broadcast file pool remove to all peers in room
+        socket.to(roomId).emit("file-pool-remove", data);
+        console.log(`📤 Broadcasted file pool remove to room ${roomId}`);
+      } else {
+        console.error(`❌ Failed to remove file from room ${roomId} pool`);
+      }
+    } catch (error) {
+      console.error("Error handling file pool remove:", error);
+    }
+  });
+
+  socket.on("file-pool-get", () => {
+    try {
+      const roomId = peerToRoom.get(socket.id);
+      if (!roomId) return;
+
+      console.log(`📄 Received file pool get from ${socket.id} in room ${roomId}`);
+
+      // Get room file pool
+      const filePool = getRoomFilePool(roomId);
+      // Send file pool to requesting peer
+      socket.emit("file-pool-sync", filePool);
+      console.log(`📤 Sent file pool to ${socket.id}, ${filePool.length} files`);
+    } catch (error) {
+      console.error("Error handling file pool get:", error);
+    }
+  });
+
   // Handle host reconnection
   socket.on("host-reconnect", (data) => {
     try {
@@ -291,8 +522,20 @@ io.on("connection", (socket) => {
         if (room) {
           const wasHost = room.host === socket.id;
 
+          // Remove files owned by the disconnected peer
+          const removedFiles = removePeerFilesFromPool(roomId, socket.id);
+          
           // Notify remaining peers
           socket.to(roomId).emit("peer-left", socket.id);
+
+          // Broadcast file pool changes if files were removed
+          if (removedFiles.length > 0) {
+            socket.to(roomId).emit("file-pool-peer-left", {
+              peerId: socket.id,
+              removedFiles
+            });
+            console.log(`📤 Broadcasted file pool changes to room ${roomId}`);
+          }
 
           if (wasHost) {
             // Notify peers that host went offline
