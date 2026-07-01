@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
-
-const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Hikari Beam",
@@ -26,7 +23,7 @@ export default function RootLayout({
         <link rel="shortcut icon" type="image/png" href="/favicon.png" />
         <link rel="apple-touch-icon" type="image/png" href="/favicon.png" />
       </head>
-      <body className={inter.className}>
+      <body>
         <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 overflow-x-hidden">
           <header className="bg-white shadow-sm border-b border-gray-200">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -50,12 +47,12 @@ export default function RootLayout({
               </div>
             </div>
           </header>
-          <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8 pb-20">
+          <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-6 lg:py-8 pb-8 sm:pb-20">
             {children}
           </main>
 
           {/* GitHub Link - Bottom Right Corner */}
-          <div className="fixed bottom-6 right-6 z-50">
+          <div className="hidden sm:block fixed bottom-6 right-6 z-50">
             <a
               href="https://github.com/souravrane/hikari-beam"
               target="_blank"
@@ -72,7 +69,7 @@ export default function RootLayout({
           </div>
 
           {/* Footer */}
-          <footer className="bg-white border-t border-gray-200 mt-16">
+          <footer className="hidden sm:block bg-white border-t border-gray-200 mt-16">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
                 {/* About */}

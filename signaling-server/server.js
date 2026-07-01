@@ -9,15 +9,7 @@ const server = createServer(app);
 // CORS configuration
 app.use(
   cors({
-    origin: [
-      "http://localhost:3000",
-      "http://127.0.0.1:3000",
-      /\.onrender\.com$/, // Allow Render domains
-      /\.railway\.app$/, // Allow Railway domains
-      /\.vercel\.app$/, // Allow Vercel domains  
-      /\.netlify\.app$/, // Allow Netlify domains
-      /\.herokuapp\.com$/, // Allow Heroku domains
-    ],
+    origin: true, // Allow all origins in development
     methods: ["GET", "POST"],
     credentials: true,
   })
@@ -25,15 +17,7 @@ app.use(
 
 const io = new Server(server, {
   cors: {
-    origin: [
-      "http://localhost:3000",
-      "http://127.0.0.1:3000",
-      /\.onrender\.com$/, // Allow Render domains
-      /\.railway\.app$/, // Allow Railway domains
-      /\.vercel\.app$/, // Allow Vercel domains
-      /\.netlify\.app$/, // Allow Netlify domains
-      /\.herokuapp\.com$/, // Allow Heroku domains
-    ],
+    origin: true, // Allow all origins in development
     methods: ["GET", "POST"],
     credentials: true,
   },
@@ -87,7 +71,6 @@ function addPeerToRoom(roomId, socketId, isHost = false) {
   room.peers.add(socketId);
   room.lastActivity = Date.now();
   peerToRoom.set(socketId, roomId);
-
   // Generate default nickname for new user
   let defaultNickname = `用户${Math.floor(Math.random() * 10000)}`;
   let counter = 1;
@@ -250,6 +233,89 @@ function removePeerFilesFromPool(roomId, peerId) {
 io.on("connection", (socket) => {
   console.log(`Client connected: ${socket.id}`);
 
+  socket.on("get-user-info", () => {
+    const nickname =
+      peerToNickname.get(socket.id) || `User_${socket.id.slice(0, 8)}`;
+
+    socket.emit("user-info", {
+      success: true,
+      user: {
+        id: socket.id,
+        nickname,
+        isHost: false,
+        ip: socket.handshake.address,
+      },
+    });
+  });
+
+  socket.on("create-room", ({ roomId } = {}) => {
+    try {
+      if (!roomId || typeof roomId !== "string" || roomId.length !== 8) {
+        socket.emit("create-room-response", {
+          success: false,
+          message: "Invalid room ID",
+        });
+        return;
+      }
+
+      if (rooms.has(roomId)) {
+        socket.emit("create-room-response", {
+          success: false,
+          message: "Room already exists",
+        });
+        return;
+      }
+
+      createRoom(roomId);
+      socket.emit("create-room-response", {
+        success: true,
+        roomId,
+        hostId: socket.id,
+        peers: [],
+      });
+    } catch (error) {
+      console.error("Error creating room:", error);
+      socket.emit("create-room-response", {
+        success: false,
+        message: "Failed to create room",
+      });
+    }
+  });
+
+  socket.on("join-room", ({ roomId } = {}) => {
+    try {
+      if (!roomId || typeof roomId !== "string" || roomId.length !== 8) {
+        socket.emit("join-room-response", {
+          success: false,
+          message: "Invalid room ID",
+        });
+        return;
+      }
+
+      const room = rooms.get(roomId);
+      if (!room) {
+        socket.emit("join-room-response", {
+          success: false,
+          message: "Room not found",
+        });
+        return;
+      }
+
+      socket.emit("join-room-response", {
+        success: true,
+        roomId,
+        hostId: room.host,
+        peers: getRoomPeers(roomId),
+      });
+    } catch (error) {
+      console.error("Error joining room:", error);
+      socket.emit("join-room-response", {
+        success: false,
+        message: "Failed to join room",
+      });
+    }
+  });
+
   // Join room
   socket.on("join", (roomId, options = {}) => {
     try {
@@ -261,8 +327,40 @@ io.on("connection", (socket) => {
         return;
       }
 
-      // Leave current room if in one
       const currentRoomId = peerToRoom.get(socket.id);
+
+      if (currentRoomId === roomId) {
+        const existingRoom = rooms.get(roomId);
+        if (existingRoom) {
+          socket.join(roomId);
+          const peers = getRoomPeers(roomId);
+          const isHost = existingRoom.host === socket.id;
+          const currentUser = peers.find((p) => p.id === socket.id);
+
+          socket.emit("joined", {
+            roomId,
+            peers: peers.filter((p) => p.id !== socket.id),
+            isHost,
+            user: currentUser || {
+              id: socket.id,
+              nickname:
+                peerToNickname.get(socket.id) ||
+                `用户${socket.id.slice(0, 8)}`,
+              isHost,
+            },
+          });
+          socket.emit("file-pool-sync", getRoomFilePool(roomId));
+
+          console.log(
+            `${socket.id} already joined room ${roomId}; sent current state`
+          );
+          return;
+        }
+
+        peerToRoom.delete(socket.id);
+      }
+
+      // Leave current room if in a different one
       if (currentRoomId) {
         socket.leave(currentRoomId);
         removePeerFromRoom(socket.id);

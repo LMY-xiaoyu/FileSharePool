@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { generateRoomId, isValidRoomId } from "@/signaling";
+import { isValidRoomId } from "@/signaling";
+import { signalClient, UserInfo } from "@/lib/signal-client";
+import { hashForAnalytics, trackEvent } from "@/analytics";
 
 import { LoadingOverlay } from "./components/LoadingSkeleton";
 
@@ -12,19 +14,58 @@ export default function HomePage() {
   const [error, setError] = useState("");
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [isJoiningRoom, setIsJoiningRoom] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(true);
+  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+
+  // 页面加载时连接到服务器并获取用户信息
+  useEffect(() => {
+    const connectToServer = async () => {
+      try {
+        setIsConnecting(true);
+        setConnectionError(null);
+
+        // 连接到服务器并获取用户信息
+        const { userInfo } = await signalClient.connect();
+        setUserInfo(userInfo);
+        console.log('✅ Connected to server, user info:', userInfo);
+      } catch (err: any) {
+        console.error('❌ Failed to connect to server:', err);
+        setConnectionError(err.message || '连接服务器失败');
+      } finally {
+        setIsConnecting(false);
+      }
+    };
+
+    connectToServer();
+
+    // 组件卸载时断开连接
+    return () => {
+      signalClient.disconnect();
+    };
+  }, []);
 
   const handleCreateRoom = async () => {
     setIsCreatingRoom(true);
     setError("");
-    
+
     try {
-      const newRoomId = generateRoomId();
-      // Add a small delay to show loading state
-      await new Promise(resolve => setTimeout(resolve, 500));
-      router.push(`/r/${newRoomId}`);
-    } catch (err) {
-      setError("创建房间失败");
+      // 向消息服务器发送创建房间请求
+      const roomInfo = await signalClient.createRoom();
+      console.log('✅ Room created:', roomInfo);
+
+      // 跳转到房间页面
+      trackEvent("room_create", {
+        roomIdHash: hashForAnalytics(roomInfo.roomId),
+        source: "home",
+      });
+      router.push(`/r/${roomInfo.roomId}`);
+    } catch (err: any) {
+      console.error('❌ Failed to create room:', err);
+      setError(err.message || "创建房间失败");
       setIsCreatingRoom(false);
+    } finally {
+      signalClient.disconnect();
     }
   };
 
@@ -43,12 +84,22 @@ export default function HomePage() {
     setError("");
 
     try {
-      // Add a small delay to show loading state
-      await new Promise(resolve => setTimeout(resolve, 500));
-      router.push(`/r/${roomId}`);
-    } catch (err) {
-      setError("加入房间失败");
+      // 向消息服务器发送加入房间请求
+      const roomInfo = await signalClient.joinRoom(roomId);
+      console.log('✅ Room joined:', roomInfo);
+
+      // 跳转到房间页面
+      trackEvent("room_join", {
+        roomIdHash: hashForAnalytics(roomInfo.roomId),
+        source: "home",
+      });
+      router.push(`/r/${roomInfo.roomId}`);
+    } catch (err: any) {
+      console.error('❌ Failed to join room:', err);
+      setError(err.message || "加入房间失败，房间可能不存在");
       setIsJoiningRoom(false);
+    } finally {
+      signalClient.disconnect();
     }
   };
 
@@ -74,6 +125,24 @@ export default function HomePage() {
         <p className="text-xs sm:text-sm text-gray-500 leading-relaxed max-w-md sm:max-w-lg mx-auto">
           无服务器，无存储，无追踪。仅需浏览器之间的直接传输。
         </p>
+
+        {/* 用户信息显示 */}
+        {isConnecting ? (
+          <div className="mt-6 text-sm text-gray-500">
+            <div className="animate-pulse">正在连接到服务器...</div>
+          </div>
+        ) : connectionError ? (
+          <div className="mt-6 p-3 bg-red-50 text-red-600 rounded-lg text-sm">
+            连接服务器失败: {connectionError}
+          </div>
+        ) : userInfo ? (
+          <div className="mt-6 p-3 bg-blue-50 text-blue-600 rounded-lg text-sm">
+            <div className="font-medium">已连接到服务器</div>
+            <div className="mt-1 text-xs text-blue-500">
+              用户: {userInfo.nickname} | ID: {userInfo.id.slice(0, 8)} | IP: {userInfo.ip}
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="bg-white rounded-2xl shadow-xl p-4 sm:p-6 lg:p-8 mb-6 sm:mb-8">
@@ -238,4 +307,4 @@ export default function HomePage() {
     </div>
   );
 }
-  
+

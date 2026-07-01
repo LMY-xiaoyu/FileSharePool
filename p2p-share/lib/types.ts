@@ -21,6 +21,8 @@ export interface FileMetadata {
   sha256?: string // Optional for MVP
   createdAt: number
   ownerId: string // 文件拥有者 ID
+  filePath?: string // 文件的绝对路径（仅在上传者本地存在）
+  uploadedAt: number // 上传时间
 }
 
 export interface ChunkInfo {
@@ -130,6 +132,7 @@ export interface SocketEvents {
 
 export interface PeerInfo {
   id: string
+  nickname?: string
   isHost: boolean
   joinedAt: number
 }

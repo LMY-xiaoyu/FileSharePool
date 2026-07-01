@@ -1,9 +1,9 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { io, Socket } from 'socket.io-client'
 import { generateFileMetadata } from './chunking'
 import { FileMetadata, P2PMessage } from './types'
+import { signalClient, UserInfo } from '../app/lib/signal-client'
 
 const SIGNALING_SERVER = process.env.NEXT_PUBLIC_SIGNALING_SERVER || 'ws://localhost:3001'
 
@@ -15,7 +15,6 @@ export interface P2PConnection {
 }
 
 export function useP2PManager(roomId: string) {
-  const [socket, setSocket] = useState<Socket | null>(null)
   const [isConnected, setIsConnected] = useState(false)
   const [peers, setPeers] = useState<string[]>([])
   const [isHost, setIsHost] = useState(false)
@@ -25,6 +24,7 @@ export function useP2PManager(roomId: string) {
   const [pendingMetadata, setPendingMetadata] = useState<FileMetadata | null>(null)
   const [transferProgress, setTransferProgress] = useState<Map<string, any>>(new Map())
   const [error, setError] = useState<string | null>(null)
+  const [userInfo, setUserInfo] = useState<UserInfo | null>(null)
 
   const rtcConfig = {
     iceServers: [
@@ -48,71 +48,78 @@ export function useP2PManager(roomId: string) {
 
   // Initialize socket connection
   useEffect(() => {
-    const socketInstance = io(SIGNALING_SERVER, {
-      transports: ['websocket', 'polling']
-    })
+    const connectToServer = async () => {
+      try {
+        const { socket, userInfo: info } = await signalClient.connect()
+        setUserInfo(info)
+        setIsConnected(true)
+        setError(null)
+        
+        // Join room
+        socket.emit('join', roomId)
 
-    socketInstance.on('connect', () => {
-      console.log('Connected to signaling server')
-      setIsConnected(true)
-      setError(null)
-      
-      // Join room
-      socketInstance.emit('join', roomId)
-    })
-
-    socketInstance.on('joined', (data: { peers: any[], isHost: boolean }) => {
-      console.log('Joined room:', data)
-      setIsHost(data.isHost)
-      setPeers(data.peers.map(p => p.id))
-      
-      // If we're not the host and there are existing peers, connect to them
-      if (!data.isHost) {
-        data.peers.forEach(peer => {
-          if (peer.isHost) {
-            createConnection(peer.id, false) // We don't initiate
+        socket.on('joined', (data: { peers: any[], isHost: boolean }) => {
+          console.log('Joined room:', data)
+          setIsHost(data.isHost)
+          setPeers(data.peers.map(p => p.id))
+          
+          // If we're not the host and there are existing peers, connect to them
+          if (!data.isHost) {
+            data.peers.forEach(peer => {
+              if (peer.isHost) {
+                createConnection(peer.id, false) // We don't initiate
+              }
+            })
           }
         })
+
+        socket.on('peer-joined', (peer: { id: string, isHost: boolean }) => {
+          console.log('Peer joined:', peer)
+          setPeers(prev => [...prev, peer.id])
+          
+          // If we're host, create connection to new peer
+          if (isHost && !peer.isHost) {
+            createConnection(peer.id, true) // We initiate
+          }
+        })
+
+        socket.on('peer-left', (peerId: string) => {
+          console.log('Peer left:', peerId)
+          setPeers(prev => prev.filter(id => id !== peerId))
+          
+          // Clean up connection
+          const conn = connections.get(peerId)
+          if (conn) {
+            conn.connection.close()
+            connections.delete(peerId)
+            setConnections(new Map(connections))
+          }
+        })
+
+        socket.on('signal', ({ from, signal }: { from: string, signal: any }) => {
+          console.log('Received signal from', from, signal.type)
+          handleSignalingMessage(from, signal, socket)
+        })
+
+        socket.on('disconnect', () => {
+          console.log('Disconnected from signaling server')
+          setIsConnected(false)
+        })
+
+        return () => {
+          // 不在这里断开连接，因为 signal-client 是单例，可能被其他组件使用
+        }
+      } catch (error) {
+        console.error('Error connecting to server:', error)
+        setError('Failed to connect to server')
+        return () => {}
       }
-    })
+    }
 
-    socketInstance.on('peer-joined', (peer: { id: string, isHost: boolean }) => {
-      console.log('Peer joined:', peer)
-      setPeers(prev => [...prev, peer.id])
-      
-      // If we're host, create connection to new peer
-      if (isHost && !peer.isHost) {
-        createConnection(peer.id, true) // We initiate
-      }
-    })
-
-    socketInstance.on('peer-left', (peerId: string) => {
-      console.log('Peer left:', peerId)
-      setPeers(prev => prev.filter(id => id !== peerId))
-      
-      // Clean up connection
-      const conn = connections.get(peerId)
-      if (conn) {
-        conn.connection.close()
-        connections.delete(peerId)
-        setConnections(new Map(connections))
-      }
-    })
-
-    socketInstance.on('signal', ({ from, signal }: { from: string, signal: any }) => {
-      console.log('Received signal from', from, signal.type)
-      handleSignalingMessage(from, signal)
-    })
-
-    socketInstance.on('disconnect', () => {
-      console.log('Disconnected from signaling server')
-      setIsConnected(false)
-    })
-
-    setSocket(socketInstance)
+    connectToServer()
 
     return () => {
-      socketInstance.disconnect()
+      // 组件卸载时不需要断开连接，因为 signal-client 是单例
     }
   }, [roomId])
 
@@ -123,10 +130,13 @@ export function useP2PManager(roomId: string) {
 
       // Set up ICE candidate handling
       pc.onicecandidate = (event) => {
-        if (event.candidate && socket) {
-          socket.emit('signal', {
-            to: peerId,
-            signal: { type: 'ice', candidate: event.candidate }
+        if (event.candidate) {
+          // 使用 signal-client 发送信号
+          signalClient.connect().then(({ socket }) => {
+            socket.emit('signal', {
+              to: peerId,
+              signal: { type: 'ice', candidate: event.candidate }
+            })
           })
         }
       }
@@ -157,12 +167,13 @@ export function useP2PManager(roomId: string) {
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
         
-        if (socket) {
+        // 使用 signal-client 发送信号
+        signalClient.connect().then(({ socket }) => {
           socket.emit('signal', {
             to: peerId,
             signal: { type: 'offer', offer }
           })
-        }
+        })
       }
 
     } catch (error) {
@@ -206,7 +217,7 @@ export function useP2PManager(roomId: string) {
     })
   }
 
-  const handleSignalingMessage = async (from: string, signal: any) => {
+  const handleSignalingMessage = async (from: string, signal: any, socket: any) => {
     const conn = connections.get(from)
     if (!conn) return
 
@@ -217,12 +228,13 @@ export function useP2PManager(roomId: string) {
           const answer = await conn.connection.createAnswer()
           await conn.connection.setLocalDescription(answer)
           
-          if (socket) {
-            socket.emit('signal', {
+          // 使用 signal-client 发送信号
+          signalClient.connect().then(({ socket: clientSocket }) => {
+            clientSocket.emit('signal', {
               to: from,
               signal: { type: 'answer', answer }
             })
-          }
+          })
           break
 
         case 'answer':

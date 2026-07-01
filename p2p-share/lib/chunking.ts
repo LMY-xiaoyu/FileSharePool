@@ -5,10 +5,12 @@ export const DEFAULT_CHUNK_SIZE = 32 * 1024
 
 /**
  * Generate file metadata from a File object
+ * Note: filePath is only available when reading from file system, not from File API
  */
 export async function generateFileMetadata(
   file: File, 
-  chunkSize: number = DEFAULT_CHUNK_SIZE
+  chunkSize: number = DEFAULT_CHUNK_SIZE,
+  filePath?: string
 ): Promise<FileMetadata> {
   const totalChunks = Math.ceil(file.size / chunkSize)
   
@@ -22,7 +24,10 @@ export async function generateFileMetadata(
     type: file.type,
     chunkSize,
     totalChunks,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    ownerId: '',
+    filePath, // 文件的绝对路径（仅在上传者本地存在）
+    uploadedAt: Date.now() // 上传时间
   }
 }
 
@@ -34,17 +39,30 @@ async function generateFileId(file: File): Promise<string> {
   // For MVP, use a simple approach combining file metadata
   // In production, you'd want to hash the first chunk for uniqueness
   const metadata = `${file.name}_${file.size}_${file.lastModified}`
-  
-  const encoder = new TextEncoder()
-  const data = encoder.encode(metadata)
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data)
-  const hashArray = Array.from(new Uint8Array(hashBuffer))
-  const hashHex = hashArray.map(b => {
-    const hex = b.toString(16)
-    return hex.length === 1 ? '0' + hex : hex
-  }).join('')
-  
-  return hashHex
+
+  const subtle = globalThis.crypto?.subtle
+  if (subtle) {
+    try {
+      const encoder = new TextEncoder()
+      const data = encoder.encode(metadata)
+      const hashBuffer = await subtle.digest('SHA-256', data)
+      const hashArray = Array.from(new Uint8Array(hashBuffer))
+      return hashArray.map(b => {
+        const hex = b.toString(16)
+        return hex.length === 1 ? '0' + hex : hex
+      }).join('')
+    } catch (error) {
+      console.warn('Failed to generate SHA-256 file id, using fallback hash:', error)
+    }
+  }
+
+  let hash = 2166136261
+  for (let i = 0; i < metadata.length; i++) {
+    hash ^= metadata.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+
+  return `fallback-${(hash >>> 0).toString(16).padStart(8, '0')}`
 }
 
 /**
